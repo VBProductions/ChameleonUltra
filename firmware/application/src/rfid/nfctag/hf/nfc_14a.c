@@ -461,7 +461,19 @@ void nfc_tag_14a_data_process(uint8_t *p_data) {
                         }
                         return;
                     default: {
-                        // After receiving the wrong level instruction, directly reset the status machine
+                        // TIMIO PATCH: some readers (e.g. GeneralPlus toy players such as
+                        // the Timio) skip the anticollision/SELECT handshake and issue a
+                        // data command (READ, PWD_AUTH, ...) directly in the READY state,
+                        // like the non-compliant Fudan clone tags they are built around.
+                        // Treat such a command as an implicit activation and hand it to the
+                        // tag handler instead of rejecting it. The preceding REQA already
+                        // reset the tag session; compliant readers never send data commands
+                        // here, so behaviour with standard readers is unchanged.
+                        if (m_tag_handler.cb_state != NULL) {
+                            m_tag_state_14a = NFC_TAG_STATE_14A_ACTIVE;
+                            m_tag_handler.cb_state(p_data, szDataBits);
+                            return;
+                        }
                         NRF_LOG_INFO("[MFEMUL_SELECT] Incorrect cascade level received: %02x", p_data[0]);
                         m_tag_state_14a = NFC_TAG_STATE_14A_IDLE;
                         return;
