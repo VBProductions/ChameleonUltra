@@ -461,6 +461,13 @@ void nfc_tag_14a_data_process(uint8_t *p_data) {
                         }
                         return;
                     default: {
+                        // TIMIO PATCH (passive sniff): stay completely silent so a real
+                        // tag stacked on the reader answers alone. Drop the un-SELECTed
+                        // data command instead of activating and replying to it.
+                        if (m_sniff_passive) {
+                            m_tag_state_14a = NFC_TAG_STATE_14A_IDLE;
+                            return;
+                        }
                         // TIMIO PATCH: some readers (e.g. GeneralPlus toy players such as
                         // the Timio) skip the anticollision/SELECT handshake and issue a
                         // data command (READ, PWD_AUTH, ...) directly in the READY state,
