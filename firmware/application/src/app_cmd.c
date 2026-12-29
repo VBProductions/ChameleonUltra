@@ -2713,11 +2713,6 @@ static data_frame_tx_t *cmd_processor_hf14a_sniff(uint16_t cmd, uint16_t status,
         timeout_ms = ((uint32_t)data[0] << 8) | data[1];
         if (timeout_ms == 0 || timeout_ms > 30000) timeout_ms = 5000;
     }
-    /* TIMIO PATCH: optional 3rd payload byte enables PASSIVE sniff — the CU
-     * stays silent (no ATQA/UID/SAK) and only listens, so a real tag stacked
-     * on the reader answers alone and we capture the reader's commands
-     * (including PWD_AUTH) with no collision. */
-    bool passive_sniff = (length >= 3 && data[2] != 0);
 
     /* Reload active slot data before sniffing.
      * The NFCT anti-collision response is built from m_tag_information which
@@ -2727,8 +2722,14 @@ static data_frame_tx_t *cmd_processor_hf14a_sniff(uint16_t cmd, uint16_t status,
      * during the sniff session.
      * A short settle delay follows to allow the reload to complete before
      * the first field detection can trigger the anti-collision path. */
-    tag_emulation_load_data();
-    bsp_delay_ms(100);
+    // TIMIO HARVEST PATCH: do NOT reload from flash here. mfu_write_emu_page_data
+    // updates the live RAM buffer directly, and the reader-mode gap (tag_mode_enter)
+    // only restarts sensing on that same buffer -- it does not reload. So the UID we
+    // write to RAM survives into the sniff with no flash save needed. The old reload
+    // forced a flash save per read -> FDS wear -> stuck UID. Harvesting never switches
+    // slots, so the stale-UID-after-switch case this guarded against cannot occur.
+    // tag_emulation_load_data();
+    // bsp_delay_ms(100);
 
     /* Install sniff callback into the already-running tag emulation stack.
      * Do NOT call tag_mode_enter() or sense_switch() here — those reinit
@@ -2738,11 +2739,8 @@ static data_frame_tx_t *cmd_processor_hf14a_sniff(uint16_t cmd, uint16_t status,
     m_sniff_buf_len = 0;
     m_sniff_cb_count = 0;
     m_sniff_active  = true;
-    /* TIMIO PATCH: enable passive (listen-only) mode if requested, so a real
-     * tag answers the reader and the CU just records the exchange. */
-    if (passive_sniff) {
-        nfc_tag_14a_set_sniff_passive(true);
-    }
+    /* passive mode intentionally disabled: CU acts as the card so it must
+     * respond normally to the reader (ATQA/UID/SAK). TX sniff captures responses. */
     nfc_tag_14a_set_sniff_cb(hf14a_sniff_frame_cb);
     nfc_tag_14a_set_tx_sniff_cb(hf14a_sniff_tx_frame_cb);
 
@@ -2758,10 +2756,7 @@ static data_frame_tx_t *cmd_processor_hf14a_sniff(uint16_t cmd, uint16_t status,
 
     /* Remove callback and restore normal sense state */
     m_sniff_active = false;
-    /* TIMIO PATCH: restore active mode if we enabled passive. */
-    if (passive_sniff) {
-        nfc_tag_14a_set_sniff_passive(false);
-    }
+    /* (passive mode was not enabled, nothing to restore) */
     nfc_tag_14a_clear_sniff_cb();
     nfc_tag_14a_clear_tx_sniff_cb();
     tag_emulation_sense_run();  /* restore slot-based sense state */
